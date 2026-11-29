@@ -261,8 +261,9 @@ async def run_all_tests():
         )
 
         # 3c. Verify Mode B: Macro Recording Metadata + Macro Replay Engine with Starter Step
-        await page.set_content(MOCK_SNAPCHAT_HTML)
-        meta_starter = await automation.inspect_element_at_point(page, 360 + 210, 420)
+        macro_page = await page.context.new_page()
+        await macro_page.set_content(MOCK_SNAPCHAT_HTML)
+        meta_starter = await automation.inspect_element_at_point(macro_page, 360 + 210, 420)
         assert "click" in meta_starter["label"].lower() or "camera" in meta_starter["label"].lower() or "button" in meta_starter["tagName"].lower(), f"Unexpected element metadata: {meta_starter}"
 
         custom_macro_steps = [
@@ -273,16 +274,59 @@ async def run_all_tests():
             {"type": "click", "x": 360 + 330, "y": 845, "text": "Send", "label": "Click Final Send"},
         ]
         res_macro = await automation.replay_macro(
-            page,
+            macro_page,
             macro_steps=custom_macro_steps,
             friends=["*//Eric\\*", "Dylan"],
             step_delay=0.4,
             preview_only=False,
         )
-        test_state_macro = await page.evaluate("() => window.__test_state")
+        test_state_macro = await macro_page.evaluate("() => window.__test_state")
+        assert res_macro == {"*//Eric\\*": "sent (macro)", "Dylan": "sent (macro)"}, f"Macro failed: {res_macro}"
         assert "*//Eric\\*" in test_state_macro["sentTo"] and "Dylan" in test_state_macro["sentTo"], f"Macro failed to select friends: {test_state_macro}"
         assert "My AI" not in test_state_macro["sentTo"], "Macro safety guard must uncheck My AI"
+        await macro_page.close()
         print(f" [PASS] 5. Custom Macro Mode verified (sentTo={test_state_macro['sentTo']}, res={res_macro})")
+
+        # 3d. Verify Full From-Scratch Retry when Run 1 Fails Completely
+        retry_page = await page.context.new_page()
+        await retry_page.set_content(MOCK_SNAPCHAT_HTML)
+        await retry_page.evaluate("""() => {
+            window.__test_state.resetCount = 0;
+            window.__test_state.failAllShutterUntilReset = true;
+            const shutterEl = document.getElementById('shutter-btn');
+            shutterEl.addEventListener('click', (e) => {
+                if (window.__test_state.failAllShutterUntilReset) {
+                    window.__test_state.shutterAttempts += 1;
+                    e.stopImmediatePropagation();
+                }
+            }, true);
+            window.__snapstreak_reset = () => {
+                window.__test_state.resetCount += 1;
+                window.__test_state.failAllShutterUntilReset = false;
+                window.__test_state.starterClicked = false;
+                window.__test_state.snapped = false;
+                window.__test_state.drawerOpen = false;
+                window.__test_state.sentTo = [];
+                document.getElementById('starter-card').style.display = 'flex';
+                document.getElementById('cam-video').style.display = 'none';
+                document.getElementById('shutter-label').style.display = 'none';
+                document.getElementById('shutter-btn').style.display = 'none';
+                document.getElementById('preview-bar').style.display = 'none';
+                document.getElementById('send-drawer').style.display = 'none';
+            };
+        }""")
+        res_retry = await automation.execute_streak_flow_on_page(
+            retry_page,
+            friends=["*//Eric\\*", "Dylan"],
+            streak_mode="ai_steps",
+            max_full_retries=1,
+        )
+        retry_state = await retry_page.evaluate("() => window.__test_state")
+        assert retry_state["resetCount"] == 1, f"Expected 1 from-scratch reset after Run 1 failed, got {retry_state['resetCount']}"
+        assert res_retry == {"*//Eric\\*": "sent", "Dylan": "sent"}, f"Expected full retry to succeed, got {res_retry}"
+        assert "*//Eric\\*" in retry_state["sentTo"] and "Dylan" in retry_state["sentTo"]
+        await retry_page.close()
+        print(f" [PASS] 6. Full From-Scratch Auto-Retry verified (resetCount={retry_state['resetCount']}, res={res_retry})")
 
         await browser.close()
 
@@ -290,26 +334,26 @@ async def run_all_tests():
     diag = diagnostics.run_diagnostics()
     assert diag["checks"]["session_auth"]["status"] == "ok", f"Session auth check failed: {diag['checks']['session_auth']}"
     assert diag["checks"]["snap_media"]["status"] == "ok", f"Snap media check failed: {diag['checks']['snap_media']}"
-    print(f" [PASS] 6. System Diagnostics verified (overall={diag['overall_status']})")
+    print(f" [PASS] 7. System Diagnostics verified (overall={diag['overall_status']})")
 
     # 5. Verify FastAPI Server Endpoints, Version Display & 1-Click Git Updater
     import main
     st_resp = await main.get_status()
     assert st_resp["has_session"] is True
     assert st_resp["streak_mode"] in ("ai_steps", "macro")
-    assert "v5.2.0" in st_resp.get("display_version", ""), f"Expected v5.2.0 in display_version, got {st_resp.get('display_version')}"
+    assert "v5.3.0" in st_resp.get("display_version", ""), f"Expected v5.3.0 in display_version, got {st_resp.get('display_version')}"
     v_resp = await main.get_system_version(check_remote=False)
-    assert v_resp["version"] == "5.2.0" and v_resp["commit"] != "unknown", f"Unexpected version info: {v_resp}"
+    assert v_resp["version"] == "5.3.0" and v_resp["commit"] != "unknown", f"Unexpected version info: {v_resp}"
     index_html = await main.index()
     assert 'id="app-version-badge"' in index_html and 'id="btn-one-click-update"' in index_html, "Top header must include version badge and 1-Click Git Update button"
     cookies_resp = await main.api_get_cookies()
     assert cookies_resp["ok"] is True and cookies_resp["vault"]["snapchat_cookies"] >= 5
     macro_resp = await main.api_get_macro()
     assert macro_resp["count"] >= 1
-    print(f" [PASS] 7. FastAPI Studio Endpoints, Top Version Badge ({v_resp['display_version']}) & 1-Click Git Updater verified")
+    print(f" [PASS] 8. FastAPI Studio Endpoints, Top Version Badge ({v_resp['display_version']}) & 1-Click Git Updater verified")
 
     print("=" * 68)
-    print(" ALL 7 VERIFICATION SUITES PASSED SUCCESSFULLY!")
+    print(" ALL 8 VERIFICATION SUITES PASSED SUCCESSFULLY!")
     print("=" * 68)
 
 

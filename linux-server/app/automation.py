@@ -1613,6 +1613,7 @@ async def run_ai_expected_steps(
             return {f: "preview_ready" for f in friends}
 
         update_execution_state(current_step=6, step_name="Step 6/6: Clicking Final Send & Verifying")
+        send_verified = False
         for attempt in range(1, max_retries + 1):
             await audit_and_sanitize_drawer_selections(page, friends, emit=emit)
             log("INFO", f"🧠 [Step 6/6 Attempt {attempt}/{max_retries}] Clicking final 'Send' button...", emit)
@@ -1630,8 +1631,14 @@ async def run_ai_expected_steps(
                     f"  ✅ [Step 6/6 Verified] Send-To drawer closed (state={state_after}) on attempt {attempt}/{max_retries}!",
                     emit,
                 )
+                send_verified = True
                 break
             log("WARN", f"  ⚠️ [Step 6/6 Attempt {attempt}/{max_retries}] Send-To drawer still visible, retrying final Send click...", emit)
+
+        if not send_verified:
+            msg = f"Step 6/6 verification failed after {max_retries} attempts: Send-To drawer remained open."
+            log("ERROR", f"❌ {msg}", emit)
+            return {f: f"error: {msg}" for f in friends}
 
         try:
             await page.screenshot(path=str(SCREENSHOT_FILE))
@@ -1863,12 +1870,20 @@ async def replay_macro(
                     await asyncio.sleep(0.35)
                     after_st = (await detect_screen_state(page)).get("state", "UNKNOWN")
                     # Verify expected state change for known navigation clicks
-                    if "shutter" in lbl_lower and after_st not in ("PHOTO_CAPTURED", "SEND_TO_DRAWER") and attempt < max_retries:
-                        log("WARN", f"    ⚠️ [Macro Step {idx} Attempt {attempt}/{max_retries}] Shutter click did not reach PHOTO_CAPTURED (state={after_st}), retrying...", emit)
-                        continue
-                    if "send to" in lbl_lower and after_st != "SEND_TO_DRAWER" and attempt < max_retries:
-                        log("WARN", f"    ⚠️ [Macro Step {idx} Attempt {attempt}/{max_retries}] 'Send To' click did not open drawer (state={after_st}), retrying...", emit)
-                        continue
+                    if "shutter" in lbl_lower and after_st not in ("PHOTO_CAPTURED", "SEND_TO_DRAWER"):
+                        if attempt < max_retries:
+                            log("WARN", f"    ⚠️ [Macro Step {idx} Attempt {attempt}/{max_retries}] Shutter click did not reach PHOTO_CAPTURED (state={after_st}), retrying...", emit)
+                            continue
+                        msg = f"Macro Step {idx} ({label}) failed verification after {max_retries} attempts (state={after_st})."
+                        log("ERROR", f"    ❌ {msg}", emit)
+                        return {f: f"error: {msg}" for f in friends}
+                    if "send to" in lbl_lower and after_st != "SEND_TO_DRAWER":
+                        if attempt < max_retries:
+                            log("WARN", f"    ⚠️ [Macro Step {idx} Attempt {attempt}/{max_retries}] 'Send To' click did not open drawer (state={after_st}), retrying...", emit)
+                            continue
+                        msg = f"Macro Step {idx} ({label}) failed verification after {max_retries} attempts (state={after_st})."
+                        log("ERROR", f"    ❌ {msg}", emit)
+                        return {f: f"error: {msg}" for f in friends}
                     log("INFO", f"    ✅ [Macro Step {idx} Verified] Click executed at ({x}, {y}) -> state={after_st}.", emit)
                     break
 
@@ -1912,40 +1927,133 @@ async def replay_macro(
 # 8. UNIFIED TOP-LEVEL ENTRYPOINT (DISPATCHES AI STEPS OR MACRO MODE)
 # ─────────────────────────────────────────────────────────────────────────────
 
+async def reset_snapchat_to_scratch(page, emit: Callable | None = None) -> None:
+    """
+    Reset Snapchat Web back to a clean starting state before retrying an auto-streak run from scratch.
+    """
+    log("INFO", "🔄 [Reset] Cleaning Snapchat Web state to retry auto-streak from scratch...", emit)
+    try:
+        for _ in range(2):
+            await page.keyboard.press("Escape")
+            await asyncio.sleep(0.25)
+
+        # Dismiss any captured snap / Send-To drawer / mock reset hook
+        await page.evaluate("""() => {
+            if (typeof window.__snapstreak_reset === 'function') {
+                window.__snapstreak_reset();
+                return;
+            }
+            const closeSelectors = [
+                'button[aria-label*="Discard" i]',
+                'button[aria-label*="Close" i]',
+                'button[aria-label*="Cancel" i]',
+                'button[aria-label*="Back" i]',
+                '[data-testid="close-button"]'
+            ];
+            for (const sel of closeSelectors) {
+                const btns = document.querySelectorAll(sel);
+                for (const b of btns) {
+                    if (b.closest('#snapstreak-hud-host, #snapstreak-shadow-host')) continue;
+                    const r = b.getBoundingClientRect();
+                    if (r.width > 0 && r.height > 0) {
+                        try { b.click(); } catch (e) {}
+                    }
+                }
+            }
+        }""")
+        await asyncio.sleep(0.6)
+
+        cur_url = page.url or ""
+        state_info = await detect_screen_state(page)
+        state = state_info.get("state", "UNKNOWN")
+
+        if cur_url.startswith("http") and state not in ("CAMERA_READY", "CLICK_CAMERA_PROMPT"):
+            log("INFO", f"🔄 [Reset] Reloading Snapchat Web (was in state={state})...", emit)
+            await page.goto("https://web.snapchat.com/", wait_until="domcontentloaded", timeout=25_000)
+            await asyncio.sleep(1.5)
+
+        await inject_webcam_frame_into_page(page, force_refresh=True)
+    except Exception as ex:
+        log("WARN", f"Notice during from-scratch reset: {ex}", emit)
+
+
+def _run_result_failed(res: dict | None) -> tuple[bool, str]:
+    """Return (failed, reason) for a streak execution result dict."""
+    if not isinstance(res, dict) or not res:
+        return True, "empty result"
+    errors = [f"{k}: {v}" for k, v in res.items() if isinstance(v, str) and v.startswith("error:")]
+    if errors:
+        return True, errors[0]
+    return False, ""
+
+
 async def execute_streak_flow_on_page(
     page,
     friends: list[str] | None = None,
     streak_mode: str | None = None,
     selection_method: str | None = None,
     preview_only: bool = False,
+    max_full_retries: int = 1,
     emit: Callable | None = None,
 ) -> dict:
     """
     Run the configured Streak Maker flow (either 'ai_steps' or 'macro') on an active Playwright Page.
+    If the auto-streak run fails, automatically resets Snapchat Web and retries from scratch
+    up to `max_full_retries` times (default: 1 full retry from scratch).
     """
     cfg = config.load()
     mode = streak_mode or cfg.get("streak_mode", "ai_steps")
     friends_list = friends if friends is not None else cfg.get("friends", ["*//Eric\\\\*", "Dylan"])
     sel_method = selection_method or cfg.get("selection_method", "direct")
+    total_runs = 1 + max(0, int(max_full_retries))
 
-    if mode == "macro":
-        return await replay_macro(
-            page,
-            friends=friends_list,
-            step_delay=cfg.get("step_delay_seconds", 1.5),
-            use_recorded_delay=cfg.get("use_coordinate_delay", False),
-            preview_only=preview_only,
-            emit=emit,
-        )
-    else:
-        return await run_ai_expected_steps(
-            page,
-            friends=friends_list,
-            selection_method=sel_method,
-            step_delay=cfg.get("step_delay_seconds", 1.5),
-            preview_only=preview_only,
-            emit=emit,
-        )
+    last_res: dict = {}
+    for run_idx in range(1, total_runs + 1):
+        if run_idx > 1:
+            log(
+                "WARN",
+                f"🔄 [FROM-SCRATCH RETRY {run_idx - 1}/{total_runs - 1}] Auto-streak run failed — resetting Snapchat Web and retrying from scratch...",
+                emit,
+            )
+            await reset_snapchat_to_scratch(page, emit=emit)
+
+        try:
+            if mode == "macro":
+                last_res = await replay_macro(
+                    page,
+                    friends=friends_list,
+                    step_delay=cfg.get("step_delay_seconds", 1.5),
+                    use_recorded_delay=cfg.get("use_coordinate_delay", False),
+                    preview_only=preview_only,
+                    emit=emit,
+                )
+            else:
+                last_res = await run_ai_expected_steps(
+                    page,
+                    friends=friends_list,
+                    selection_method=sel_method,
+                    step_delay=cfg.get("step_delay_seconds", 1.5),
+                    preview_only=preview_only,
+                    emit=emit,
+                )
+        except Exception as ex:
+            last_res = {f: f"error: {ex}" for f in friends_list}
+
+        failed, reason = _run_result_failed(last_res)
+        if not failed:
+            if run_idx > 1:
+                log("INFO", f"✅ [FROM-SCRATCH RETRY SUCCEEDED] Auto-streak succeeded on full retry #{run_idx - 1}!", emit)
+            return last_res
+
+        # Do not retry if user explicitly stopped or login is required
+        if get_execution_state().get("stop_requested") or any(v == "stopped" for v in last_res.values()):
+            return last_res
+        if "Login screen" in reason or "LOGIN_REQUIRED" in reason:
+            return last_res
+
+        log("WARN", f"⚠️ Auto-streak run {run_idx}/{total_runs} failed ({reason}).", emit)
+
+    return last_res
 
 
 async def send_streaks(

@@ -9,7 +9,7 @@ import subprocess
 import time
 from pathlib import Path
 
-APP_VERSION = "5.2.0"
+APP_VERSION = "5.3.0"
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 _DEFAULT_DATA_DIR = (

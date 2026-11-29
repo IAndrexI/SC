@@ -2268,10 +2268,28 @@ window.SnapStreakAutomation = (function() {
         checkCancelled();
 
         if (attempt > 1) {
-          log(`🔄 [AUTO-RETRY] Attempt ${attempt}/${maxRetries}: Retrying streak dispatch for remaining targets (${remainingFriends.join(', ')})...`, 'warn');
+          log(`🔄 [FROM-SCRATCH RETRY ${attempt - 1}/${maxRetries - 1}] Auto-streak failed on attempt ${attempt - 1}. Resetting Snapchat Web to scratch and retrying for (${remainingFriends.join(', ')})...`, 'warn');
           try {
+            // Dismiss any open Send-To drawer, photo preview, or stuck modal before restarting from scratch
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            const resetSelectors = [
+              'button[aria-label*="Discard" i]',
+              'button[aria-label*="Close" i]',
+              'button[aria-label*="Cancel" i]',
+              'button[aria-label*="Back" i]',
+              '[data-testid="close-button"]'
+            ];
+            for (const sel of resetSelectors) {
+              for (const b of document.querySelectorAll(sel)) {
+                if (b.closest('#snapstreak-shadow-host, #snapstreak-hud-host')) continue;
+                if (isVisible(b)) {
+                  try { b.click(); } catch (e) {}
+                }
+              }
+            }
+            await sleep(700);
             await step0_clickSnapchatHome();
-            await sleep(1200);
+            await sleep(1000);
             await step1_openCamera(macroGuidance);
             await sleep(800);
           } catch(e) {}
