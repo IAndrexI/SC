@@ -11,8 +11,8 @@ android {
     applicationId = "com.snapstreak.android"
     minSdk = 26
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.0.1"
   }
 
   buildTypes {
@@ -66,6 +66,9 @@ dependencies {
   // Instrumented tests
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
+
+  // WebView desktop Client Hints & document-start injection
+  implementation("androidx.webkit:webkit:1.12.1")
 
   // Local tests: jUnit, coroutines, Android runner
   testImplementation(libs.junit)

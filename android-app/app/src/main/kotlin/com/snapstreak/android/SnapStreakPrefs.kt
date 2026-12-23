@@ -86,7 +86,7 @@ class SnapStreakPrefs(context: Context) {
     const val PREFS_NAME = "snapstreak_prefs"
     const val DEFAULT_FRIENDS = "*//Eric\\*, Dylan"
     const val DEFAULT_SCHEDULE_TIMES = "09:00, 21:00"
-    const val APP_VERSION = "v1.0.0-android"
+    const val APP_VERSION = "v1.0.1-android"
 
     const val DEFAULT_MACRO_JSON = """[
   {"type": "expected_action", "action": "open_camera", "label": "Starter Camera Click"},

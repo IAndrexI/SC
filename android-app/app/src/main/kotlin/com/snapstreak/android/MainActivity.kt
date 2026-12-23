@@ -18,6 +18,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,11 +45,11 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -134,6 +135,7 @@ class MainActivity : ComponentActivity() {
             onRefreshCam = { refreshWebcamInWebView() },
             onToggleRecordMacro = { enabled -> setMacroRecording(enabled) },
             onReloadWeb = { webViewRef?.reload() },
+            onOpenLogin = { openLoginPage() },
             onRequestBatteryUnrestricted = { requestBatteryOptimizationExemption() },
             onRequestExactAlarms = { requestExactAlarmPermission() },
             onTestBackgroundRun = { startLockedScreenTestRun() },
@@ -198,6 +200,12 @@ class MainActivity : ComponentActivity() {
     webViewRef?.evaluateJavascript("window.SnapStreakAndroid && window.SnapStreakAndroid.setMacroRecording($flag);", null)
   }
 
+  private fun openLoginPage() {
+    val wv = webViewRef ?: return
+    LogStore.log("INFO", "Opening Snapchat Web Login...")
+    wv.loadUrl(SnapWebViewFactory.SNAPCHAT_LOGIN_URL)
+  }
+
   @SuppressLint("BatteryLife")
   private fun requestBatteryOptimizationExemption() {
     try {
@@ -253,6 +261,7 @@ private fun SnapStreakApp(
   onRefreshCam: () -> Unit,
   onToggleRecordMacro: (Boolean) -> Unit,
   onReloadWeb: () -> Unit,
+  onOpenLogin: () -> Unit,
   onRequestBatteryUnrestricted: () -> Unit,
   onRequestExactAlarms: () -> Unit,
   onTestBackgroundRun: () -> Unit,
@@ -299,13 +308,17 @@ private fun SnapStreakApp(
           text = if (hasCookies) "Logged In" else "Sign In",
           color = if (hasCookies) Color(0xFF14532D) else Color(0xFF7F1D1D),
           textColor = Color.White,
+          modifier = Modifier.clickable {
+            selectedTab = 0
+            onOpenLogin()
+          },
         )
       }
     }
 
     // ── Tabs ─────────────────────────────────────────────────────────────────
     val tabs = listOf("Snapchat", "Control", "Logs")
-    TabRow(
+    PrimaryTabRow(
       selectedTabIndex = selectedTab,
       containerColor = SurfaceDark,
       contentColor = SnapYellow,
@@ -344,6 +357,13 @@ private fun SnapStreakApp(
             modifier = Modifier.height(34.dp),
           ) {
             Text("Send", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          }
+          OutlinedButton(
+            onClick = onOpenLogin,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.height(34.dp),
+          ) {
+            Text("Login", fontSize = 12.sp)
           }
           OutlinedButton(
             onClick = { onRunNow(true) },
@@ -397,21 +417,17 @@ private fun SnapStreakApp(
               val bridge = SnapJsBridge(ctx) { _, _ ->
                 hasCookies = SnapWebViewFactory.hasSnapchatCookies()
               }
-              SnapWebViewFactory.configure(this, bridge)
-              webViewClient = object : WebViewClient() {
-                override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                  super.onPageStarted(view, url, favicon)
-                  SnapWebViewFactory.injectEngine(view, ctx)
-                }
-
-                override fun onPageFinished(view: WebView, url: String?) {
-                  super.onPageFinished(view, url)
-                  SnapWebViewFactory.flushCookies()
+              SnapWebViewFactory.configure(this, ctx, bridge)
+              webViewClient = SnapWebViewFactory.createSnapWebViewClient(
+                context = ctx,
+                onPageReady = { _, _ ->
                   hasCookies = SnapWebViewFactory.hasSnapchatCookies()
-                  SnapWebViewFactory.injectEngine(view, ctx)
-                }
-              }
-              loadUrl(SnapWebViewFactory.SNAPCHAT_WEB_URL)
+                },
+                onMainFrameError = { msg ->
+                  LogStore.log("ERROR", "WebView load error: $msg")
+                },
+              )
+              loadUrl(SnapWebViewFactory.getInitialUrl())
               onWebViewReady(this)
             }
           },
@@ -439,9 +455,14 @@ private fun SnapStreakApp(
 }
 
 @Composable
-private fun PillBadge(text: String, color: Color, textColor: Color) {
+private fun PillBadge(
+  text: String,
+  color: Color,
+  textColor: Color,
+  modifier: Modifier = Modifier,
+) {
   Box(
-    modifier = Modifier
+    modifier = modifier
       .background(color, RoundedCornerShape(999.dp))
       .padding(horizontal = 8.dp, vertical = 3.dp),
   ) {

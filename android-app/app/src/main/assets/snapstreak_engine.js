@@ -61,14 +61,77 @@
   } catch (e) {}
   try {
     Object.defineProperty(navigator, 'platform', { get: () => 'Win32', configurable: true });
+    Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 0, configurable: true });
     Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8, configurable: true });
     Object.defineProperty(navigator, 'deviceMemory', { get: () => 8, configurable: true });
     Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'], configurable: true });
   } catch (e) {}
   try {
+    const desktopBrands = [
+      { brand: 'Google Chrome', version: '131' },
+      { brand: 'Chromium', version: '131' },
+      { brand: 'Not_A Brand', version: '24' },
+    ];
+    const fullVersionList = [
+      { brand: 'Google Chrome', version: '131.0.6778.200' },
+      { brand: 'Chromium', version: '131.0.6778.200' },
+      { brand: 'Not_A Brand', version: '24.0.0.0' },
+    ];
+    const fakeUaData = {
+      brands: desktopBrands,
+      mobile: false,
+      platform: 'Windows',
+      getHighEntropyValues: async (hints) => {
+        const all = {
+          architecture: 'x86',
+          bitness: '64',
+          brands: desktopBrands,
+          fullVersionList,
+          mobile: false,
+          model: '',
+          platform: 'Windows',
+          platformVersion: '15.0.0',
+          uaFullVersion: '131.0.6778.200',
+          wow64: false,
+        };
+        if (!Array.isArray(hints)) return all;
+        const out = { brands: desktopBrands, mobile: false, platform: 'Windows' };
+        for (const h of hints) {
+          if (h in all) out[h] = all[h];
+        }
+        return out;
+      },
+      toJSON: () => ({ brands: desktopBrands, mobile: false, platform: 'Windows' }),
+    };
+    Object.defineProperty(navigator, 'userAgentData', { get: () => fakeUaData, configurable: true });
+  } catch (e) {}
+  try {
     if (!window.chrome) window.chrome = {};
     if (!window.chrome.runtime) window.chrome.runtime = {};
   } catch (e) {}
+
+  // Force desktop viewport ONLY on Snapchat Web app (/web or web.snapchat.com), keeping accounts.snapchat.com phone-friendly
+  function applyDesktopViewportOnWebApp() {
+    try {
+      const host = (window.location.hostname || '').toLowerCase();
+      const path = (window.location.pathname || '').toLowerCase();
+      const isWebApp = host === 'web.snapchat.com' || (host === 'www.snapchat.com' && path.startsWith('/web'));
+      if (!isWebApp) return;
+      const head = document.head || document.getElementsByTagName('head')[0];
+      if (!head) return;
+      let meta = document.querySelector('meta[name="viewport"]');
+      if (!meta) {
+        meta = document.createElement('meta');
+        meta.name = 'viewport';
+        head.appendChild(meta);
+      }
+      meta.setAttribute('content', 'width=1280, initial-scale=0.35, minimum-scale=0.25, maximum-scale=3.0, user-scalable=yes');
+    } catch (e) {}
+  }
+  applyDesktopViewportOnWebApp();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', applyDesktopViewportOnWebApp);
+  }
 
   if (navigator.permissions && navigator.permissions.query) {
     const origQuery = navigator.permissions.query.bind(navigator.permissions);

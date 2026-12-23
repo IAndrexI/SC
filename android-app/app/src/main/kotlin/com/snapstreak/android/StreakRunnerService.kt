@@ -114,7 +114,7 @@ class StreakRunnerService : Service() {
       }
 
       val wv = WebView(applicationContext)
-      SnapWebViewFactory.configure(wv, bridge)
+      SnapWebViewFactory.configure(wv, applicationContext, bridge)
 
       // Give WebView a real desktop layout size off-screen so Snapchat Web renders cleanly while locked
       val wSpec = View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY)
@@ -122,18 +122,16 @@ class StreakRunnerService : Service() {
       wv.measure(wSpec, hSpec)
       wv.layout(0, 0, 1280, 800)
 
-      wv.webViewClient = object : WebViewClient() {
-        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-          super.onPageStarted(view, url, favicon)
-          SnapWebViewFactory.injectEngine(view, applicationContext, webcamDataUrl)
-        }
-
-        override fun onPageFinished(view: WebView, url: String?) {
-          super.onPageFinished(view, url)
-          SnapWebViewFactory.flushCookies()
-          SnapWebViewFactory.injectEngine(view, applicationContext, webcamDataUrl)
-
-          if (url != null && url.contains("snapchat.com") && runTriggered.compareAndSet(false, true)) {
+      wv.webViewClient = SnapWebViewFactory.createSnapWebViewClient(
+        context = applicationContext,
+        webcamDataUrl = webcamDataUrl,
+        onPageReady = { view, url ->
+          if (SnapWebViewFactory.isLoginOrMarketingUrl(url)) {
+            LogStore.log("ERROR", "Snapchat redirected to login/marketing page — open SnapStreak and sign in once.")
+            finishRun(false, "Sign-in needed — open SnapStreak app")
+            return@createSnapWebViewClient
+          }
+          if (SnapWebViewFactory.isWebAppUrl(url) && runTriggered.compareAndSet(false, true)) {
             mainHandler.postDelayed({
               if (finished.get()) return@postDelayed
               val cfgJson = prefs.buildRunConfigJson(previewOnly = false)
@@ -144,18 +142,11 @@ class StreakRunnerService : Service() {
               )
             }, 3500L)
           }
-        }
-
-        override fun onReceivedError(
-          view: WebView?,
-          request: WebResourceRequest?,
-          error: WebResourceError?,
-        ) {
-          if (request?.isForMainFrame == true) {
-            LogStore.log("ERROR", "Off-screen WebView load error: ${error?.description}")
-          }
-        }
-      }
+        },
+        onMainFrameError = { msg ->
+          LogStore.log("ERROR", "Off-screen WebView load error: $msg")
+        },
+      )
 
       webView = wv
       wv.loadUrl(SnapWebViewFactory.SNAPCHAT_WEB_URL)
