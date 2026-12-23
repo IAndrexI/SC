@@ -9,7 +9,7 @@ import subprocess
 import time
 from pathlib import Path
 
-APP_VERSION = "5.3.0"
+APP_VERSION = "5.4.0"
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 _DEFAULT_DATA_DIR = (
@@ -48,6 +48,9 @@ _DEFAULTS = {
     "use_coordinate_delay": False,          # False = use step_delay_seconds, True = use recorded delay_ms
     "auto_save_cookies": True,              # Automatically persist cookies to session.json & backup
     "strict_safety_guard": True,            # Block My AI, My Story, Spotlight, and non-whitelisted targets
+    "notify_enabled": True,                 # Send push notifications to phone on success/failure
+    "notify_target": "",                    # ntfy.sh topic/URL or Discord webhook URL
+    "auto_delete_after": "",                # Optional YYYY-MM-DD auto-cleanup notice date
     "bliss_host": "127.0.0.1",
     "bliss_port": 5555,
     "snapchat_username": "",

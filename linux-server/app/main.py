@@ -45,6 +45,7 @@ from automation import (
 )
 import login_session
 import diagnostics
+import notifier
 
 _ws_clients: Set[WebSocket] = set()
 _last_run: str | None = None
@@ -104,6 +105,20 @@ async def _scheduled_job(force: bool = False):
         _last_results = {"error": str(ex)}
     finally:
         _running = False
+        try:
+            n_res = await asyncio.to_thread(
+                notifier.notify_streak_result,
+                _last_results,
+                friends,
+                streak_mode,
+                "manual" if force else "scheduled",
+            )
+            if n_res.get("ok"):
+                log("INFO", f"📱 Phone notification sent via {n_res.get('channel')}.", _broadcast)
+            elif not n_res.get("skipped"):
+                log("WARN", f"📱 Phone notification failed: {n_res.get('error')}", _broadcast)
+        except Exception as n_ex:
+            log("WARN", f"📱 Notification dispatch notice: {n_ex}", _broadcast)
 
 
 def _reschedule(schedule_times: list[str] | str):
@@ -214,6 +229,9 @@ class ConfigPayload(BaseModel):
     use_coordinate_delay: bool | None = None
     auto_save_cookies: bool | None = None
     strict_safety_guard: bool | None = None
+    notify_enabled: bool | None = None
+    notify_target: str | None = None
+    auto_delete_after: str | None = None
     snap_image_custom: bool | None = None
     snapchat_username: str | None = None
     snapchat_password: str | None = None
@@ -911,6 +929,23 @@ async def get_last_screenshot():
     if not SCREENSHOT_FILE.exists():
         raise HTTPException(404, "No screenshot available yet")
     return FileResponse(str(SCREENSHOT_FILE), headers={"Cache-Control": "no-store"})
+
+
+class NotifyTestPayload(BaseModel):
+    target: str | None = None
+
+
+@app.post("/api/notify/test")
+async def api_notify_test(payload: NotifyTestPayload | None = None):
+    target = payload.target if payload and payload.target else None
+    res = await asyncio.to_thread(
+        notifier.send_phone_notification,
+        "SnapStreak Test Notification",
+        "Push notifications from your PC SnapStreak bot are working!",
+        True,
+        target,
+    )
+    return res
 
 
 @app.get("/api/logs")

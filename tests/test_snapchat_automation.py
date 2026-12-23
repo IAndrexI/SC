@@ -341,11 +341,15 @@ async def run_all_tests():
     st_resp = await main.get_status()
     assert st_resp["has_session"] is True
     assert st_resp["streak_mode"] in ("ai_steps", "macro")
-    assert "v5.3.0" in st_resp.get("display_version", ""), f"Expected v5.3.0 in display_version, got {st_resp.get('display_version')}"
+    assert "v5.4.0" in st_resp.get("display_version", ""), f"Expected v5.4.0 in display_version, got {st_resp.get('display_version')}"
     v_resp = await main.get_system_version(check_remote=False)
-    assert v_resp["version"] == "5.3.0" and v_resp["commit"] != "unknown", f"Unexpected version info: {v_resp}"
+    assert v_resp["version"] == "5.4.0" and v_resp["commit"] != "unknown", f"Unexpected version info: {v_resp}"
     index_html = await main.index()
     assert 'id="app-version-badge"' in index_html and 'id="btn-one-click-update"' in index_html, "Top header must include version badge and 1-Click Git Update button"
+    assert 'id="inp-notify-target"' in index_html, "Notifications card must include #inp-notify-target"
+    import notifier
+    skip_res = notifier.send_phone_notification("Test", "Body", True, target="")
+    assert skip_res.get("skipped") is True, f"Expected empty target to skip cleanly, got {skip_res}"
     cookies_resp = await main.api_get_cookies()
     assert cookies_resp["ok"] is True and cookies_resp["vault"]["snapchat_cookies"] >= 5
     macro_resp = await main.api_get_macro()

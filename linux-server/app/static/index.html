@@ -882,6 +882,32 @@
         </div>
       </section>
 
+      <!-- CARD 5: PHONE PUSH NOTIFICATIONS -->
+      <section class="card">
+        <div class="card-header">
+          <div class="card-title">
+            <span>📱 Phone Push Notifications (ntfy.sh / Discord)</span>
+            <span class="badge badge-blue" id="notify-status-badge">Ready</span>
+          </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
+            <input type="checkbox" id="chk-notify-enabled" checked onchange="saveNotifySettings()" />
+            <span>Enabled</span>
+          </label>
+        </div>
+
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <input type="text" id="inp-notify-target" placeholder="ntfy topic (e.g. snapstreak-xxxx) or Discord webhook URL" style="flex:1;min-width:220px" />
+          <button class="btn btn-sm btn-primary" onclick="saveNotifySettings()">💾 Save</button>
+          <button class="btn btn-sm btn-green" onclick="sendTestNotification()">🔔 Send Test</button>
+        </div>
+
+        <div style="font-size:11px;color:var(--text-dim)">
+          Install the free <strong>ntfy</strong> app on Android/iPhone → tap <strong>+</strong> → enter your topic name above (or paste a Discord Webhook URL). You'll get an instant alert every time auto-streaks succeed or fail.
+        </div>
+        <div style="font-size:11px;color:var(--accent);display:none" id="auto-delete-banner"></div>
+        <div style="font-size:11px;color:var(--text-dim)" id="notify-status-msg"></div>
+      </section>
+
     </div>
   </main>
 
@@ -999,6 +1025,7 @@
         renderMakerUI();
         renderFriends();
         renderSchedule();
+        renderNotifySettings();
         renderMacroSteps();
         updateStatusUI(statusRes);
 
@@ -1604,6 +1631,67 @@
         body: JSON.stringify({ enabled: _cfg.enabled, schedule_times: _cfg.schedule_times }),
       });
       pollStatus();
+    }
+
+    // ── Phone Push Notifications ──
+    function renderNotifySettings() {
+      const chk = document.getElementById('chk-notify-enabled');
+      const inp = document.getElementById('inp-notify-target');
+      const badge = document.getElementById('notify-status-badge');
+      const banner = document.getElementById('auto-delete-banner');
+      if (chk) chk.checked = _cfg.notify_enabled !== false;
+      if (inp && document.activeElement !== inp) inp.value = _cfg.notify_target || '';
+      if (badge) {
+        const active = _cfg.notify_enabled !== false && !!(_cfg.notify_target || '').trim();
+        badge.textContent = active ? 'Active' : 'Unconfigured';
+        badge.className = active ? 'badge badge-green' : 'badge badge-blue';
+      }
+      if (banner) {
+        if (_cfg.auto_delete_after) {
+          banner.style.display = 'block';
+          banner.textContent = `⏳ Auto-cleanup scheduled for ${_cfg.auto_delete_after}`;
+        } else {
+          banner.style.display = 'none';
+        }
+      }
+    }
+
+    async function saveNotifySettings() {
+      const chk = document.getElementById('chk-notify-enabled');
+      const inp = document.getElementById('inp-notify-target');
+      const msg = document.getElementById('notify-status-msg');
+      _cfg.notify_enabled = chk ? chk.checked : true;
+      _cfg.notify_target = inp ? inp.value.trim() : '';
+      await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notify_enabled: _cfg.notify_enabled, notify_target: _cfg.notify_target }),
+      });
+      renderNotifySettings();
+      if (msg) msg.textContent = '✓ Notification settings saved.';
+    }
+
+    async function sendTestNotification() {
+      const inp = document.getElementById('inp-notify-target');
+      const msg = document.getElementById('notify-status-msg');
+      const target = inp ? inp.value.trim() : '';
+      if (msg) msg.textContent = '⏳ Sending test notification…';
+      try {
+        const res = await fetch('/api/notify/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ target: target || null }),
+        }).then(r => r.json());
+        if (res && res.ok) {
+          if (msg) msg.textContent = `✅ Test notification sent via ${res.channel}! Check your phone.`;
+        } else if (res && res.skipped) {
+          if (msg) msg.textContent = '⚠️ Enter an ntfy topic or Discord webhook URL first.';
+        } else {
+          if (msg) msg.textContent = `❌ Failed: ${(res && res.error) || 'unknown error'}`;
+        }
+      } catch (e) {
+        if (msg) msg.textContent = `❌ Error: ${e.message}`;
+      }
     }
 
     // ── Diagnostics Modal ──
