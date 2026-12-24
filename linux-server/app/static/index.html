@@ -692,11 +692,12 @@
         <!-- Quick Text & Key Controls + Quick Login Filler -->
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between">
           <div style="display:flex;gap:6px;flex:1;min-width:260px">
-            <input type="text" id="browser-type-input" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="Type text into focused Snapchat field…" style="flex:1;min-width:140px" onkeydown="if(event.key==='Enter') sendTypedText(true)" />
+            <input type="text" id="browser-type-input" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="Type text into focused Snapchat field…" style="flex:1;min-width:140px" onkeydown="if(event.key==='Enter'){sendTypedText(true);}else if(event.key==='Backspace' && this.value.length===0){event.preventDefault();sendKey('Backspace');}" />
             <button class="btn btn-sm" onclick="sendTypedText(false)">Send Text</button>
             <button class="btn btn-sm btn-primary" onclick="sendTypedText(true)">Send + Enter</button>
             <button class="btn btn-sm" onclick="sendKey('Enter')">↵ Enter</button>
             <button class="btn btn-sm" onclick="sendKey('Backspace')">⌫ Backspace</button>
+            <button class="btn btn-sm btn-danger" onclick="clearFocusedField()" title="Select all &amp; delete">🧹 Clear</button>
             <button class="btn btn-sm" onclick="sendKey('Escape')">Esc</button>
           </div>
           <div style="display:flex;gap:6px;align-items:center">
@@ -1467,6 +1468,31 @@
         body: JSON.stringify({ key }),
       });
       setTimeout(pollStatus, 250);
+    }
+
+    async function clearFocusedField() {
+      await fetch('/api/login/key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: 'Control+a' }),
+      });
+      await fetch('/api/login/key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: 'Backspace' }),
+      });
+      setTimeout(pollStatus, 250);
+    }
+
+    // Forward empty-input backspace from Android/iOS virtual keyboards
+    const _typeInpEl = document.getElementById('browser-type-input');
+    if (_typeInpEl) {
+      _typeInpEl.addEventListener('beforeinput', (evt) => {
+        if (evt.inputType === 'deleteContentBackward' && _typeInpEl.value.length === 0) {
+          evt.preventDefault();
+          sendKey('Backspace');
+        }
+      });
     }
 
     async function browserNavigate() {

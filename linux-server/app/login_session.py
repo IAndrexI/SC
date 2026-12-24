@@ -658,24 +658,8 @@ async def click(x: int, y: int):
     return focus_info
 
 
-async def send_text(text: str):
-    page: Page | None = _state.get("page")
-    if not page:
-        raise RuntimeError("No active browser session")
-
-    if _state.get("macro_recording") and text:
-        now = time.time()
-        delay_ms = int((now - _state["macro_last_ts"]) * 1000) if _state.get("macro_last_ts") else 1000
-        _state["macro_last_ts"] = now
-        _state["macro_events"].append({
-            "id": f"step_{len(_state['macro_events']) + 1}_{int(now * 1000) % 100000}",
-            "type": "type",
-            "text": text,
-            "label": f'Type "{text[:24]}"',
-            "delay_ms": max(300, min(6000, delay_ms)),
-        })
-
-    # Ensure an editable input is focused so mobile typing never disappears into nowhere
+async def _ensure_editable_focus(page: Page) -> None:
+    """Ensure an editable input is focused so typing/backspace never disappears."""
     try:
         await page.evaluate(
             """() => {
@@ -715,6 +699,25 @@ async def send_text(text: str):
     except Exception:
         pass
 
+
+async def send_text(text: str):
+    page: Page | None = _state.get("page")
+    if not page:
+        raise RuntimeError("No active browser session")
+
+    if _state.get("macro_recording") and text:
+        now = time.time()
+        delay_ms = int((now - _state["macro_last_ts"]) * 1000) if _state.get("macro_last_ts") else 1000
+        _state["macro_last_ts"] = now
+        _state["macro_events"].append({
+            "id": f"step_{len(_state['macro_events']) + 1}_{int(now * 1000) % 100000}",
+            "type": "type",
+            "text": text,
+            "label": f'Type "{text[:24]}"',
+            "delay_ms": max(300, min(6000, delay_ms)),
+        })
+
+    await _ensure_editable_focus(page)
     await page.keyboard.type(text, delay=25)
     _state["last_frame_ts"] = 0.0
 
@@ -735,6 +738,9 @@ async def press_key(key: str):
             "label": f"Press [{key}]",
             "delay_ms": max(300, min(6000, delay_ms)),
         })
+
+    if key in ("Backspace", "Delete", "Enter", "Control+A", "Control+a"):
+        await _ensure_editable_focus(page)
 
     await page.keyboard.press(key)
     _state["last_frame_ts"] = 0.0
