@@ -637,7 +637,25 @@ async def click(x: int, y: int):
     await page.mouse.down()
     await asyncio.sleep(0.035)
     await page.mouse.up()
+    await asyncio.sleep(0.08)
     _state["last_frame_ts"] = 0.0
+
+    focus_info = {"focused_input": False, "input_type": ""}
+    try:
+        focus_info = await page.evaluate(
+            """() => {
+                const el = document.activeElement;
+                if (!el) return { focused_input: false, input_type: '' };
+                const tag = (el.tagName || '').toLowerCase();
+                const type = (el.getAttribute('type') || '').toLowerCase();
+                const nonTextTypes = ['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'hidden', 'range', 'color'];
+                const isEditable = (tag === 'input' && !nonTextTypes.includes(type)) || tag === 'textarea' || !!el.isContentEditable;
+                return { focused_input: isEditable, input_type: type || tag };
+            }"""
+        )
+    except Exception:
+        pass
+    return focus_info
 
 
 async def send_text(text: str):
@@ -656,6 +674,46 @@ async def send_text(text: str):
             "label": f'Type "{text[:24]}"',
             "delay_ms": max(300, min(6000, delay_ms)),
         })
+
+    # Ensure an editable input is focused so mobile typing never disappears into nowhere
+    try:
+        await page.evaluate(
+            """() => {
+                const el = document.activeElement;
+                const isEditableNode = (n) => {
+                    if (!n) return false;
+                    const tag = (n.tagName || '').toLowerCase();
+                    const type = (n.getAttribute('type') || '').toLowerCase();
+                    const nonText = ['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'hidden', 'range', 'color'];
+                    return (tag === 'input' && !nonText.includes(type)) || tag === 'textarea' || !!n.isContentEditable;
+                };
+                if (isEditableNode(el)) return true;
+                const priority = [
+                    'input[name="accountIdentifier"]',
+                    'input[autocomplete="username"]',
+                    'input[type="password"]',
+                    'input[type="email"]',
+                    'input[type="text"]',
+                    'input[type="tel"]',
+                    'input[type="search"]',
+                    'textarea',
+                ];
+                for (const sel of priority) {
+                    const candidates = Array.from(document.querySelectorAll(sel));
+                    for (const c of candidates) {
+                        const r = c.getBoundingClientRect();
+                        const st = window.getComputedStyle(c);
+                        if (r.width > 20 && r.height > 12 && st.display !== 'none' && st.visibility !== 'hidden') {
+                            c.focus();
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }"""
+        )
+    except Exception:
+        pass
 
     await page.keyboard.type(text, delay=25)
     _state["last_frame_ts"] = 0.0

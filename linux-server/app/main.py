@@ -737,8 +737,13 @@ class ClickPayload(BaseModel):
 @app.post("/api/login/click")
 async def login_click(payload: ClickPayload):
     try:
-        await login_session.click(payload.x, payload.y)
-        return {"ok": True, "macro_info": login_session.get_macro_info() if login_session._state.get("macro_recording") else None}
+        click_info = await login_session.click(payload.x, payload.y) or {}
+        return {
+            "ok": True,
+            "focused_input": bool(click_info.get("focused_input")),
+            "input_type": str(click_info.get("input_type", "")),
+            "macro_info": login_session.get_macro_info() if login_session._state.get("macro_recording") else None,
+        }
     except Exception as ex:
         raise HTTPException(400, str(ex))
 

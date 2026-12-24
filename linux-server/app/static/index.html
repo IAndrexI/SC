@@ -692,8 +692,9 @@
         <!-- Quick Text & Key Controls + Quick Login Filler -->
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between">
           <div style="display:flex;gap:6px;flex:1;min-width:260px">
-            <input type="text" id="browser-type-input" placeholder="Type text into focused Snapchat field…" style="flex:1" onkeydown="if(event.key==='Enter') sendTypedText()" />
-            <button class="btn btn-sm" onclick="sendTypedText()">Send Text</button>
+            <input type="text" id="browser-type-input" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="Type text into focused Snapchat field…" style="flex:1;min-width:140px" onkeydown="if(event.key==='Enter') sendTypedText(true)" />
+            <button class="btn btn-sm" onclick="sendTypedText(false)">Send Text</button>
+            <button class="btn btn-sm btn-primary" onclick="sendTypedText(true)">Send + Enter</button>
             <button class="btn btn-sm" onclick="sendKey('Enter')">↵ Enter</button>
             <button class="btn btn-sm" onclick="sendKey('Backspace')">⌫ Backspace</button>
             <button class="btn btn-sm" onclick="sendKey('Escape')">Esc</button>
@@ -1376,6 +1377,12 @@
         _macroInfo = res.macro_info;
         renderMacroSteps();
       }
+      if (res && res.focused_input) {
+        const typeInp = document.getElementById('browser-type-input');
+        const msg = document.getElementById('status-bar-msg');
+        if (msg) msg.textContent = '⌨️ Input focused — type below and tap Send Text (or Send + Enter).';
+        if (typeInp) typeInp.focus();
+      }
       setTimeout(pollStatus, 350);
     }
 
@@ -1394,11 +1401,17 @@
       _directKeyboard = !_directKeyboard;
       const btn = document.getElementById('btn-kbd-capture');
       const wrap = document.getElementById('viewport-wrap');
+      const isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
       if (_directKeyboard) {
         btn.textContent = '⌨️ Direct Keyboard: ON';
         btn.className = 'btn btn-sm btn-primary';
         wrap.classList.add('kbd-active');
-        wrap.focus();
+        if (isTouch) {
+          const typeInp = document.getElementById('browser-type-input');
+          if (typeInp) typeInp.focus();
+        } else {
+          wrap.focus();
+        }
       } else {
         btn.textContent = '⌨️ Direct Keyboard: OFF';
         btn.className = 'btn btn-sm';
@@ -1425,16 +1438,26 @@
       }
     });
 
-    async function sendTypedText() {
+    async function sendTypedText(pressEnter = false) {
       const inp = document.getElementById('browser-type-input');
       const text = inp.value;
-      if (!text) return;
+      if (!text && !pressEnter) return;
       inp.value = '';
-      await fetch('/api/login/type', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
-      });
+      if (text) {
+        await fetch('/api/login/type', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text }),
+        });
+      }
+      if (pressEnter) {
+        await fetch('/api/login/key', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key: 'Enter' }),
+        });
+      }
+      setTimeout(pollStatus, 250);
     }
 
     async function sendKey(key) {
@@ -1443,6 +1466,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ key }),
       });
+      setTimeout(pollStatus, 250);
     }
 
     async function browserNavigate() {
